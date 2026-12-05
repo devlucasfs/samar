@@ -70,7 +70,7 @@ x86_64::linux {
     runner native_bin {
         when $os -eq "x86_64-linux" {
             `as {asm} -o {obj}`
-            `ld {obj} -o {bin}`
+            `ld -O3 {obj} -o {bin}`
         }
     }
 
@@ -84,7 +84,7 @@ x86_64::linux {
     runner shared_shared {
         when $os -eq "x86_64-linux" {
             `as {asm} -o {obj}`
-            `ld -shared {obj} -o {bin}`
+            `ld -O3 -shared {obj} -o {bin}`
         }
     }
 }
