@@ -216,7 +216,12 @@ static std::string expand(const std::string& in, SamarState *state) {
             }
 
             if( in.compare(k, 10, "{env:HOME}") == 0 ) {
-                if( const char* home = getenv("HOME") )
+                const char* home = getenv("HOME");
+#ifdef _WIN32
+                // Windows has no HOME unless a shell (MSYS2, Git Bash) sets it
+                if( !home || !*home ) home = getenv("USERPROFILE");
+#endif
+                if( home )
                     out += home;
 
                 k += 9;
