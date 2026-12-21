@@ -143,6 +143,13 @@ It is typically used inside rules, as in the `package` rule shown earlier, where
 log "Building for x86_64 [LINUX]..."
 ```
 
+The message starts with `LOG: ` and is wrapped at 72 columns; every line after the first starts with five spaces. A program that reads the `stderr` of a build (Carla does) can then tell a log, which only informs, from the output of a tool that failed:
+
+```text
+LOG: Hey! aarch64-linux is a Linux target, and there is a glibc for it:
+     linking with it.
+```
+
 Both statements accept the placeholders described earlier, such as `{@}` inside a rule or an argument pushed from C (`{what}`).
 
 | Statement | Output stream | Terminates the process | Typical use |
@@ -189,12 +196,44 @@ x86_64::linux {
 
 `$os` holds the platform on which the build is running, in the format `arch-os`: the architecture and the operating system joined by a hyphen. For example, an x86_64 machine running Linux is `x86_64-linux`.
 
+#### Arguments as variables
+
+Any other `$name` is the argument `name` pushed from C with `__samar_push_arg` (an empty string when it was not pushed). A runner can then branch on what its caller decided, and so can the `dependencies` of its namespace, which are checked when the runner is called:
+
+```perl
+llvm::linux {
+    dependencies {
+        when $cross -eq "yes" {
+            "ld.lld" => lld
+        }
+    }
+
+    runner native_bin {
+        when $glibc -eq "yes" {
+            log "Linking {larch} with glibc."
+        }
+    }
+}
+```
+
+A `when` at the level of a namespace (outside a runner or `dependencies`) is evaluated when the build file is loaded, before any argument is pushed: there, such a variable is always empty.
+
 #### Comparison operators
 
-Currently, `-eq` is the only comparison operator available. It is true when both sides are equal:
+`-eq` is true when both sides are equal, and `-ne` when they differ:
 
 ```perl
 when $os -eq "x86_64-linux" {
+    ...
+}
+```
+
+#### `and` and `or`
+
+Comparisons can be combined with `and` and `or`, and grouped with parentheses. `and` binds tighter than `or`, so `a and b or c` is `(a and b) or c`:
+
+```perl
+when $os -eq "x86_64-linux" and $cross -eq "no" or $os -eq "aarch64-linux" {
     ...
 }
 ```

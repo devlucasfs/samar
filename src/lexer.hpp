@@ -119,6 +119,9 @@ inline void flush_word(std::vector<Tk>& out, std::string& cur, int line, int col
     for( auto sv : keywords ) {
         if( sv == cur ) { kind = Kind::Keyword; break; }
     }
+    // `$name`: a variable of a `when` condition (`$os`, or an argument pushed from C)
+    if( kind == Kind::Unkown && cur.size() > 1 && cur[0] == '$' && is_identifier(cur.substr(1)) )
+        kind = Kind::Keyword;
     if( kind == Kind::Unkown && is_identifier(cur) )
         kind = Kind::Identifier;
 

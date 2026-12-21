@@ -130,14 +130,20 @@ static std::vector<Tk> collect_block(std::vector<Tk>& vec, std::size_t& i) {
 static bool is_lparen(const Tk& t) { return t.kind == Kind::OParen; }
 static bool is_rparen(const Tk& t) { return t.kind == Kind::CParen; }
 
-static bool parse_bool_expr(std::vector<Tk>& vec, std::size_t& i);
+static bool parse_bool_expr(SamarState *state, std::vector<Tk>& vec, std::size_t& i);
 
-static bool parse_bool_comparison(std::vector<Tk>& vec, std::size_t& i, const Tk& k) {
+static bool parse_bool_comparison(SamarState *state, std::vector<Tk>& vec, std::size_t& i, const Tk& k) {
     if( k.kind != Kind::Keyword )
         emissor("The first argument need to be a keyword");
 
+    // `$os` is the machine running the build; any other `$name` is the argument `name` pushed
+    // from C (empty when it wasn't pushed), so a runner can branch on what the caller decided.
     std::string lhs;
     if( k.lex == "$os" ) lhs = platform();
+    else if( k.lex.size() > 1 && k.lex[0] == '$' ) {
+        for( const auto& [key, value] : state->args )
+            if( key == k.lex.substr(1) ) { lhs = value; break; }
+    }
     else emissor("Invalid keyword used.");
 
     auto op = GTK(++i);
@@ -151,40 +157,55 @@ static bool parse_bool_comparison(std::vector<Tk>& vec, std::size_t& i, const Tk
     return op.lex == "-eq" ? lhs == string.lex : lhs != string.lex;
 }
 
-static bool parse_bool_primary(std::vector<Tk>& vec, std::size_t& i) {
+static bool parse_bool_primary(SamarState *state, std::vector<Tk>& vec, std::size_t& i) {
     auto k = GTK(++i);
 
     if( is_lparen(k) ) {
-        bool v = parse_bool_expr(vec, i);
+        bool v = parse_bool_expr(state, vec, i);
         auto r = GTK(++i);
         if( !is_rparen(r) )
             emissor("Expected `)` to close the expression. Found " + r.lex);
         return v;
     }
 
-    return parse_bool_comparison(vec, i, k);
+    return parse_bool_comparison(state, vec, i, k);
 }
 
-static bool parse_bool_expr(std::vector<Tk>& vec, std::size_t& i) {
-    bool result = parse_bool_primary(vec, i);
+static bool next_is(std::vector<Tk>& vec, std::size_t i, const char* kw) {
+    return i + 1 < vec.size() && vec.at(i + 1).kind == Kind::Keyword && vec.at(i + 1).lex == kw;
+}
 
-    while( i + 1 < vec.size()
-        && vec.at(i + 1).kind == Kind::Keyword
-        && vec.at(i + 1).lex == "and" ) {
+// `and` binds tighter than `or`: `a and b or c` is `(a and b) or c`.
+static bool parse_bool_and(SamarState *state, std::vector<Tk>& vec, std::size_t& i) {
+    bool result = parse_bool_primary(state, vec, i);
+
+    while( next_is(vec, i, "and") ) {
         ++i;
-        bool rhs = parse_bool_primary(vec, i);
+        bool rhs = parse_bool_primary(state, vec, i);
         result = result && rhs;
     }
 
     return result;
 }
 
-static bool parse_when_condition(std::vector<Tk>& vec, std::size_t& i) {
-    return parse_bool_expr(vec, i);
+static bool parse_bool_expr(SamarState *state, std::vector<Tk>& vec, std::size_t& i) {
+    bool result = parse_bool_and(state, vec, i);
+
+    while( next_is(vec, i, "or") ) {
+        ++i;
+        bool rhs = parse_bool_and(state, vec, i);
+        result = result || rhs;
+    }
+
+    return result;
 }
 
-static std::vector<Tk> parse_when_block(std::vector<Tk>& vec, std::size_t& i, bool& matched) {
-    matched = parse_when_condition(vec, i);
+static bool parse_when_condition(SamarState *state, std::vector<Tk>& vec, std::size_t& i) {
+    return parse_bool_expr(state, vec, i);
+}
+
+static std::vector<Tk> parse_when_block(SamarState *state, std::vector<Tk>& vec, std::size_t& i, bool& matched) {
+    matched = parse_when_condition(state, vec, i);
 
     auto brace = GTK(++i);
     if( brace.kind != Kind::OBrace )
@@ -281,16 +302,24 @@ static void emit(const std::string& line) {
     std::cerr << line << "\n";
 }
 
-void print_wrapped(const std::string& text, std::size_t width) {
+// `hang`: what starts every line after the first, so that a reader of stderr (e.g. Carla) knows
+// where a message ends.
+void print_wrapped(const std::string& text, std::size_t width, const std::string& hang = "") {
     std::string word, line;
     std::size_t len = 0;
+    bool first = true;
+
+    auto emit_line = [&]() {
+        emit(first || line.empty() ? line : hang + line);
+        first = false;
+    };
 
     auto flush_word = [&]() {
         if( word.empty() ) return;
         std::size_t wlen = utf8_len(word);
 
         if( len > 0 && len + 1 + wlen > width ) {
-            emit(line);
+            emit_line();
             line.clear();
             len = 0;
         }
@@ -308,7 +337,7 @@ void print_wrapped(const std::string& text, std::size_t width) {
     for( char c : text ) {
         if( c == '\n' ) {
             flush_word();
-            emit(line);
+            emit_line();
             line.clear();
             len = 0;
         }
@@ -317,7 +346,7 @@ void print_wrapped(const std::string& text, std::size_t width) {
     }
 
     flush_word();
-    if( !line.empty() ) emit(line);
+    if( !line.empty() ) emit_line();
 }
 
 constexpr int WIDTH_PRINT = 72;
@@ -327,7 +356,7 @@ void parse_log(SAMAR_PARSER_ARGS_IMPORT) {
     if( string.kind != Kind::String )
         emissor("After a log keyword you need to inform a string to be logged.");
 
-    print_wrapped("LOG: " + expand(string.lex, state) + "\n", WIDTH_PRINT);
+    print_wrapped("LOG: " + expand(string.lex, state) + "\n", WIDTH_PRINT, "     ");
 }
 
 void parse_die(SAMAR_PARSER_ARGS_IMPORT) {
@@ -372,7 +401,7 @@ static void parse_dependencies_entries(SamarState *state, std::vector<Tk>& block
     for( std::size_t i = 0; i < block.size(); i++ ) {
         if( block.at(i).kind == Kind::Keyword && block.at(i).lex == when ) {
             bool matched = false;
-            auto inner = parse_when_block(block, i, matched);
+            auto inner = parse_when_block(state, block, i, matched);
             if( matched ) parse_dependencies_entries(state, inner);
             continue;
         }
@@ -435,7 +464,7 @@ static void parse_namespace_body(SamarState *state, Tk& tk, std::vector<Tk>& blo
         if( t.lex == runner ) parse_runner(state, tk, block, k, override, true);
         if( t.lex == when ) {
             bool matched = false;
-            auto inner = parse_when_block(block, k, matched);
+            auto inner = parse_when_block(state, block, k, matched);
             if( matched ) parse_namespace_body(state, tk, inner, override);
         }
     }
@@ -466,7 +495,7 @@ void parse_bash(SAMAR_PARSER_ARGS_IMPORT) {
 
 void parse_when(SAMAR_PARSER_ARGS_IMPORT) {
     bool matched = false;
-    auto block = parse_when_block(vec, i, matched);
+    auto block = parse_when_block(state, vec, i, matched);
 
     if( matched ) parser_over_vec(state, block);
 }
