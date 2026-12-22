@@ -47,7 +47,7 @@ my %MODES = (
     cpp => {
         extension => qr/\.cpp$/,
         compiler  => "g++",
-        flags     => ["-ggdb", "-fPIC", "-I.", "-Isrc/"],
+        flags     => ["-std=gnu++20", "-ggdb", "-fPIC", "-I.", "-Isrc/"],
         linker    => "g++",
         linkflags => ["-shared", "-L$ENV{HOME}/.carla/bin/"],
         headers   => 0,
@@ -56,7 +56,7 @@ my %MODES = (
     "cpp-no-include" => {
         extension => qr/\.cpp$/,
         compiler  => "g++",
-        flags     => ["-ggdb", "-fPIC", "-Isrc/", "-I."],
+        flags     => ["-std=gnu++20", "-ggdb", "-fPIC", "-Isrc/", "-I."],
         linker    => "g++",
         linkflags => ["-shared", "-L$ENV{HOME}/.carla/bin/"],
         headers   => 1,

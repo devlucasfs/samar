@@ -1,4 +1,5 @@
 bin/
+build/
 second/
 Sake/
 compile_commands.json
